@@ -17,7 +17,7 @@ static NSString * const kKeyId       = @"client-rsa-prod2-v1";
 static NSString * const kChannelCode = @"2d21bee8";
 static NSString * const kDistChannel = @"free";
 static NSString * const kEmptyHash   = @"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-static NSString * const kEmbeddedToken = @"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJkZXZpY2VfaWQiOiIyMTA0YmY0NGYzOWJiNDU3IiwiZXhwIjoxNzk2MTEyMDk5LCJpYXQiOjE3OTU1MDcyOTksInVzZXJfaWQiOjk1NDQ5MDgwMzI1NDcyMjU3fQ.xpwntoj6N8GxGXhAC3dhigEpoU0us0jiqKVQP3Gohb0";
+static NSString * const kEmbeddedToken = @"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJkZXZpY2VfaWQiOiIyMTA0YmY0NGYzOWJiNDU3IiwiZXhwIjoxNzk2ODgyMjM5LCJpYXQiOjE3OTYyNzc0MzksInVzZXJfaWQiOjk1NDQ5MDgwMzI1NDcyMjU3fQ.773XceZGD5SvTDPGljZjXFKc46jJV4kZvnJKN3KQydc";
 
 static NSMutableArray *gLog = nil;
 static void Log(NSString *fmt, ...) {
@@ -260,6 +260,56 @@ static void ArkCallAsync(NSString *method, NSString *path, NSString *query, NSDi
 }
 
 #pragma mark - 配置生成
+
+static NSDictionary *OutboundFor(NSDictionary *node, NSDictionary *conn) {
+    NSString *tag = node[@"name"] ?: node[@"ingress"] ?: @"node";
+    NSString *serverName = conn[@"tlsServerName"] ?: conn[@"ingress"] ?: node[@"ingress"];
+    return @{
+        @"type": @"anytls",
+        @"tag": tag,
+        @"server": conn[@"ingress"] ?: node[@"ingress"],
+        @"server_port": @([conn[@"listenPort"] intValue] ?: 10022),
+        @"password": conn[@"password"] ?: @"",
+        @"idle_session_check_interval": @"30s",
+        @"idle_session_timeout": @"60s",
+        @"min_idle_session": @5,
+        @"tls": @{ @"enabled": @YES, @"server_name": serverName, @"alpn": @[@"h2"] }
+    };
+}
+
+static NSString *BuildSingBoxMulti(NSArray *outs, NSArray *tags) {
+    NSMutableArray *all = [NSMutableArray array];
+    [all addObject:@{ @"type": @"urltest", @"tag": @"auto", @"outbounds": tags,
+                      @"url": @"http://cp.cloudflare.com/generate_204",
+                      @"interval": @"30s", @"tolerance": @80 }];
+    [all addObjectsFromArray:outs];
+    [all addObject:@{ @"type": @"direct", @"tag": @"direct" }];
+    [all addObject:@{ @"type": @"block", @"tag": @"block" }];
+    NSDictionary *cfg = @{
+        @"log": @{ @"level": @"warn", @"timestamp": @YES },
+        @"dns": @{
+            @"servers": @[
+                @{ @"type": @"local", @"tag": @"dns-local" },
+                @{ @"type": @"https", @"tag": @"dns-remote", @"server": @"1.1.1.1", @"server_port": @443,
+                   @"path": @"/dns-query", @"detour": @"auto",
+                   @"tls": @{ @"enabled": @YES, @"server_name": @"cloudflare-dns.com" } }
+            ],
+            @"rules": @[],
+            @"final": @"dns-remote"
+        },
+        @"inbounds": @[ @{ @"type": @"tun", @"tag": @"tun-in", @"address": @[@"172.19.0.1/30"], @"mtu": @1400,
+                           @"auto_route": @YES, @"strict_route": @NO, @"stack": @"gvisor" } ],
+        @"outbounds": all,
+        @"route": @{ @"rules": @[ @{ @"action": @"sniff" },
+                                  @{ @"protocol": @"dns", @"action": @"hijack-dns" },
+                                  @{ @"ip_is_private": @YES, @"outbound": @"direct" } ],
+                     @"final": @"auto", @"auto_detect_interface": @YES,
+                     @"default_domain_resolver": @{ @"server": @"dns-local" } },
+        @"experimental": @{ @"cache_file": @{ @"enabled": @YES } }
+    };
+    NSData *d = [NSJSONSerialization dataWithJSONObject:cfg options:NSJSONWritingPrettyPrinted error:NULL];
+    return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+}
 
 static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
     NSString *tag = node[@"name"] ?: @"美国节点";
@@ -511,6 +561,35 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
     }
 }
 
+- (void)buildAutoConfig {
+    if (!self.nodes.count) { [self alert:@"先点刷新拉取节点"]; return; }
+    [self alert:[NSString stringWithFormat:@"正在为 %lu 个节点申请会话…", (unsigned long)self.nodes.count]];
+    NSMutableArray *outs = [NSMutableArray array];
+    NSMutableArray *tags = [NSMutableArray array];
+    [self collectNodes:self.nodes index:0 outs:outs tags:tags];
+}
+
+- (void)collectNodes:(NSArray *)nodes index:(NSUInteger)i outs:(NSMutableArray *)outs tags:(NSMutableArray *)tags {
+    __weak NodesViewController *ws = self;
+    if (i >= nodes.count) {
+        gConfig = BuildSingBoxMulti(outs, tags);
+        Log(@"自动配置: %lu 个节点", (unsigned long)tags.count);
+        [self.tableView reloadData];
+        [self alert:[NSString stringWithFormat:@"已生成 %lu 个节点的自动配置,去「分享配置文件」导入", (unsigned long)tags.count]];
+        return;
+    }
+    NSDictionary *n = nodes[i];
+    ArkCallAsync(@"POST", @"/api/v1/nodes/connect", @"", @{ @"nodeId": n[@"nodeId"] }, ^(NSInteger status, id json) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if ([json isKindOfClass:[NSDictionary class]] && [json[@"code"] intValue] == 0) {
+                [outs addObject:OutboundFor(n, json[@"data"])];
+                [tags addObject:(n[@"name"] ?: n[@"ingress"])];
+            }
+            [ws collectNodes:nodes index:i + 1 outs:outs tags:tags];
+        });
+    });
+}
+
 - (void)shareConfig {
     if (!gConfig.length) { [self alert:@"先选一个节点连接"]; return; }
     NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"AntiAccel-ios.json"];
@@ -546,7 +625,7 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 4;
     if (section == 1) return MAX(self.nodes.count, 1);
-    return 3;
+    return 4;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -569,7 +648,7 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
             if (self.connected && [self.connected[@"ingress"] isEqual:n[@"ingress"]]) cell.accessoryType = UITableViewCellAccessoryCheckmark;
         }
     } else {
-        NSArray *t = @[@"生成并复制配置", @"分享配置文件", @"打开 sing-box"];
+        NSArray *t = @[@"生成并复制配置(单节点)", @"生成全节点自动配置(16)", @"分享配置文件", @"打开 sing-box"];
         cell.textLabel.text = t[indexPath.row];
     }
     return cell;
@@ -587,7 +666,8 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
         else [self fetchNodes];
     } else {
         if (indexPath.row == 0) { if (!gConfig.length) [self connectNode:self.nodes.firstObject]; else [self copyConfig]; }
-        else if (indexPath.row == 1) [self shareConfig];
+        else if (indexPath.row == 1) [self buildAutoConfig];
+        else if (indexPath.row == 2) [self shareConfig];
         else [self openSingBox];
     }
 }
