@@ -272,7 +272,7 @@ static NSDictionary *OutboundFor(NSDictionary *node, NSDictionary *conn) {
         @"password": conn[@"password"] ?: @"",
         @"idle_session_check_interval": @"15s",
         @"idle_session_timeout": @"20s",
-        @"min_idle_session": @5,
+        @"min_idle_session": @1,
         @"tls": @{ @"enabled": @YES, @"server_name": serverName, @"alpn": @[@"h2"] }
     };
 }
@@ -322,7 +322,7 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
         @"password": conn[@"password"] ?: @"",
         @"idle_session_check_interval": @"15s",
         @"idle_session_timeout": @"20s",
-        @"min_idle_session": @5,
+        @"min_idle_session": @1,
         @"tls": @{ @"enabled": @YES, @"server_name": serverName, @"alpn": @[@"h2"] }
     };
     NSDictionary *cfg = @{
