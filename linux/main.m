@@ -270,8 +270,8 @@ static NSDictionary *OutboundFor(NSDictionary *node, NSDictionary *conn) {
         @"server": conn[@"ingress"] ?: node[@"ingress"],
         @"server_port": @([conn[@"listenPort"] intValue] ?: 10022),
         @"password": conn[@"password"] ?: @"",
-        @"idle_session_check_interval": @"30s",
-        @"idle_session_timeout": @"60s",
+        @"idle_session_check_interval": @"15s",
+        @"idle_session_timeout": @"20s",
         @"min_idle_session": @5,
         @"tls": @{ @"enabled": @YES, @"server_name": serverName, @"alpn": @[@"h2"] }
     };
@@ -320,8 +320,8 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
         @"server": conn[@"ingress"] ?: node[@"ingress"],
         @"server_port": @([conn[@"listenPort"] intValue] ?: 10020),
         @"password": conn[@"password"] ?: @"",
-        @"idle_session_check_interval": @"30s",
-        @"idle_session_timeout": @"60s",
+        @"idle_session_check_interval": @"15s",
+        @"idle_session_timeout": @"20s",
         @"min_idle_session": @5,
         @"tls": @{ @"enabled": @YES, @"server_name": serverName, @"alpn": @[@"h2"] }
     };
