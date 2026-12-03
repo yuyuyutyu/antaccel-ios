@@ -354,6 +354,46 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
 
 #pragma mark - 节点页
 
+
+#pragma mark - 带宽测试
+
+@interface SpeedTester : NSObject <NSURLSessionDataDelegate>
+@property (nonatomic) NSTimeInterval start;
+@property (nonatomic) long long bytes;
+@property (nonatomic, copy) void (^done)(double mbps);
+@property (nonatomic, strong) NSURLSession *sess;
+@end
+
+@implementation SpeedTester
+
+- (void)start:(void (^)(double))cb {
+    self.done = cb;
+    self.bytes = 0;
+    self.start = [NSDate date].timeIntervalSince1970;
+    NSURLSessionConfiguration *c = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    c.timeoutIntervalForRequest = 30;
+    self.sess = [NSURLSession sessionWithConfiguration:c delegate:self delegateQueue:nil];
+    NSURL *u = [NSURL URLWithString:@"https://speed.cloudflare.com/__down?bytes=100000000"];
+    [[self.sess dataTaskWithURL:u] resume];
+    __weak SpeedTester *ws = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [ws finish];
+    });
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
+    self.bytes += data.length;
+}
+
+- (void)finish {
+    [self.sess invalidateAndCancel];
+    double dt = [NSDate date].timeIntervalSince1970 - self.start;
+    double mbps = dt > 0.5 ? self.bytes * 8.0 / dt / 1e6 : 0;
+    if (self.done) { self.done(mbps); self.done = nil; }
+}
+
+@end
+
 @interface NodesViewController : UITableViewController <UIAlertViewDelegate>
 @property (nonatomic, strong) NSMutableArray *nodes;
 @property (nonatomic, strong) NSDictionary *connected;
@@ -584,6 +624,18 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
     }
 }
 
+- (void)testBandwidth {
+    [self alert:@"正在测速(8 秒)…
+提示:只有 sing-box 已连上才测的是节点带宽,否则测的是直连"];
+    __weak NodesViewController *ws = self;
+    SpeedTester *st = [[SpeedTester alloc] init];
+    [st start:^(double mbps) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [ws alert:[NSString stringWithFormat:@"当前线路:%.1f Mbps(约 %.0f 兆带宽)", mbps, mbps]];
+        });
+    }];
+}
+
 - (void)buildOptimizedConfig {
     if (!self.nodes.count) { [self alert:@"先点刷新拉取节点"]; return; }
     NSMutableArray *fast = [NSMutableArray array];
@@ -662,7 +714,7 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 4;
     if (section == 1) return self.nodes.count ? self.nodes.count + 1 : 1;
-    return 5;
+    return 6;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -690,7 +742,7 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
             if (self.connected && [self.connected[@"ingress"] isEqual:n[@"ingress"]]) cell.accessoryType = UITableViewCellAccessoryCheckmark;
         }
     } else {
-        NSArray *t = @[@"生成并复制配置(单节点)", @"生成全节点自动配置(16)", @"生成优选配置(D系列)", @"分享配置文件", @"打开 sing-box"];
+        NSArray *t = @[@"生成并复制配置(单节点)", @"生成全节点自动配置(16)", @"生成优选配置(D系列)", @"测当前线路带宽", @"分享配置文件", @"打开 sing-box"];
         cell.textLabel.text = t[indexPath.row];
     }
     return cell;
@@ -713,7 +765,8 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
         if (indexPath.row == 0) { if (!gConfig.length) [self connectNode:self.nodes.firstObject]; else [self copyConfig]; }
         else if (indexPath.row == 1) [self buildAutoConfig];
         else if (indexPath.row == 2) [self buildOptimizedConfig];
-        else if (indexPath.row == 3) [self shareConfig];
+        else if (indexPath.row == 3) [self testBandwidth];
+        else if (indexPath.row == 4) [self shareConfig];
         else [self openSingBox];
     }
 }
