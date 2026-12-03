@@ -561,6 +561,20 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
     }
 }
 
+- (void)buildOptimizedConfig {
+    if (!self.nodes.count) { [self alert:@"先点刷新拉取节点"]; return; }
+    NSMutableArray *fast = [NSMutableArray array];
+    for (NSDictionary *n in self.nodes) {
+        NSString *nm = n[@"name"] ?: @"";
+        if ([nm containsString:@"D"]) [fast addObject:n];
+    }
+    if (!fast.count) { [self alert:@"没有 D 系列节点"]; return; }
+    [self alert:[NSString stringWithFormat:@"正在为 %lu 个 D 系列节点申请会话…", (unsigned long)fast.count]];
+    NSMutableArray *outs = [NSMutableArray array];
+    NSMutableArray *tags = [NSMutableArray array];
+    [self collectNodes:fast index:0 outs:outs tags:tags];
+}
+
 - (void)buildAutoConfig {
     if (!self.nodes.count) { [self alert:@"先点刷新拉取节点"]; return; }
     [self alert:[NSString stringWithFormat:@"正在为 %lu 个节点申请会话…", (unsigned long)self.nodes.count]];
@@ -625,7 +639,7 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 4;
     if (section == 1) return MAX(self.nodes.count, 1);
-    return 4;
+    return 5;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -643,12 +657,12 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
             NSDictionary *n = self.nodes[indexPath.row];
             id key = n[@"nodeId"];
             NSNumber *ms = self.latency[key];
-            cell.textLabel.text = [NSString stringWithFormat:@"%@  %@", n[@"name"], ms ? (ms.intValue >= 9999 ? @"超时" : [NSString stringWithFormat:@"%dms", ms.intValue]) : @"…"];
+            cell.textLabel.text = [NSString stringWithFormat:@"%@  %@", ([(n[@"name"] ?: @"") containsString:@"D"] ? [@"★" stringByAppendingString:(n[@"name"] ?: @"")] : (n[@"name"] ?: @"")), ms ? (ms.intValue >= 9999 ? @"超时" : [NSString stringWithFormat:@"%dms", ms.intValue]) : @"…"];
             cell.detailTextLabel.text = [NSString stringWithFormat:@"%@  出口 %@", n[@"ingress"], n[@"publicIp"]];
             if (self.connected && [self.connected[@"ingress"] isEqual:n[@"ingress"]]) cell.accessoryType = UITableViewCellAccessoryCheckmark;
         }
     } else {
-        NSArray *t = @[@"生成并复制配置(单节点)", @"生成全节点自动配置(16)", @"分享配置文件", @"打开 sing-box"];
+        NSArray *t = @[@"生成并复制配置(单节点)", @"生成全节点自动配置(16)", @"生成优选配置(D系列)", @"分享配置文件", @"打开 sing-box"];
         cell.textLabel.text = t[indexPath.row];
     }
     return cell;
@@ -667,7 +681,8 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
     } else {
         if (indexPath.row == 0) { if (!gConfig.length) [self connectNode:self.nodes.firstObject]; else [self copyConfig]; }
         else if (indexPath.row == 1) [self buildAutoConfig];
-        else if (indexPath.row == 2) [self shareConfig];
+        else if (indexPath.row == 2) [self buildOptimizedConfig];
+        else if (indexPath.row == 3) [self shareConfig];
         else [self openSingBox];
     }
 }
