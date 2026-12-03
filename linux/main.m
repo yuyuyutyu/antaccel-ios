@@ -432,7 +432,7 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
             if ([json isKindOfClass:[NSDictionary class]] && [json[@"code"] intValue] == 0) {
                 gMe = json[@"data"][@"user"];
                 Log(@"用户: %@", gMe[@"username"]);
-                [self refresh];
+                [self fetchNodes];
             } else {
                 Log(@"token 无效: %@", json);
                 [self.tableView reloadData];
@@ -509,7 +509,29 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
     });
 }
 
+- (void)resortNodes {
+    if (!self.nodes.count) return;
+    NSMutableArray *sorted = [self.nodes mutableCopy];
+    [sorted sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        NSNumber *ma = self.latency[a[@"nodeId"]] ?: @9999;
+        NSNumber *mb = self.latency[b[@"nodeId"]] ?: @9999;
+        return [ma compare:mb];
+    }];
+    self.nodes = sorted;
+}
+
+- (NSDictionary *)fastestNode {
+    NSDictionary *best = nil; double bestMs = 1e9;
+    for (NSDictionary *n in self.nodes) {
+        NSNumber *ms = self.latency[n[@"nodeId"]];
+        double v = ms ? ms.doubleValue : 9999;
+        if (v < bestMs) { bestMs = v; best = n; }
+    }
+    return best ?: self.nodes.firstObject;
+}
+
 - (void)measureAll {
+    __block NSInteger finished = 0;
     for (NSDictionary *n in self.nodes) {
         NSString *ingress = n[@"ingress"]; int port = [n[@"testPort"] intValue];
         if (!ingress.length || !port) continue;
@@ -531,6 +553,7 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
             NSTimeInterval ms = ok ? ([NSDate date].timeIntervalSince1970 - t0) * 1000 : 9999;
             dispatch_async(dispatch_get_main_queue(), ^{
                 self.latency[key] = @(ms);
+                if (finished++ % 4 == 3) { [self resortNodes]; [self.tableView reloadData]; }
                 [self.tableView reloadData];
             });
         });
@@ -638,7 +661,7 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 4;
-    if (section == 1) return MAX(self.nodes.count, 1);
+    if (section == 1) return self.nodes.count ? self.nodes.count + 1 : 1;
     return 5;
 }
 
@@ -651,10 +674,15 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
         cell.detailTextLabel.text = s[indexPath.row];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (indexPath.section == 1) {
-        if (!self.nodes.count) {
+        if (self.nodes.count && indexPath.row == 0) {
+            NSDictionary *f = [self fastestNode];
+            NSNumber *fms = self.latency[f[@"nodeId"]];
+            cell.textLabel.text = [NSString stringWithFormat:@"智能选择  %@  %@", f[@"name"], (fms && fms.intValue < 9999) ? [NSString stringWithFormat:@"%dms", fms.intValue] : @"…"];
+            cell.detailTextLabel.text = @"一键连最快的节点";
+        } else if (!self.nodes.count) {
             cell.textLabel.text = gToken.length ? @"点右上角「刷新」拉取节点" : @"先登录/粘贴 token";
         } else {
-            NSDictionary *n = self.nodes[indexPath.row];
+            NSDictionary *n = self.nodes[indexPath.row - 1];
             id key = n[@"nodeId"];
             NSNumber *ms = self.latency[key];
             cell.textLabel.text = [NSString stringWithFormat:@"%@  %@", ([(n[@"name"] ?: @"") containsString:@"D"] ? [@"★" stringByAppendingString:(n[@"name"] ?: @"")] : (n[@"name"] ?: @"")), ms ? (ms.intValue >= 9999 ? @"超时" : [NSString stringWithFormat:@"%dms", ms.intValue]) : @"…"];
@@ -676,7 +704,10 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
         else if (indexPath.row == 2) [self autoRenew:YES];
         else { SaveToken(@""); gMe = nil; gToken = nil; self.nodes = [NSMutableArray array]; [self.tableView reloadData]; }
     } else if (indexPath.section == 1) {
-        if (self.nodes.count) [self connectNode:self.nodes[indexPath.row]];
+        if (self.nodes.count) {
+            if (indexPath.row == 0) [self connectNode:[self fastestNode]];
+            else [self connectNode:self.nodes[indexPath.row - 1]];
+        }
         else [self fetchNodes];
     } else {
         if (indexPath.row == 0) { if (!gConfig.length) [self connectNode:self.nodes.firstObject]; else [self copyConfig]; }
