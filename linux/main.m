@@ -625,8 +625,7 @@ static NSString *BuildSingBox(NSDictionary *node, NSDictionary *conn) {
 }
 
 - (void)testBandwidth {
-    [self alert:@"正在测速(8 秒)…
-提示:只有 sing-box 已连上才测的是节点带宽,否则测的是直连"];
+    [self alert:@"正在测速(8 秒),请稍等… 提示:sing-box 已连上时测的才是节点带宽"];
     __weak NodesViewController *ws = self;
     SpeedTester *st = [[SpeedTester alloc] init];
     [st start:^(double mbps) {
